@@ -37,6 +37,14 @@ COLUMNS = {
                               'location', 'treasury', 'xp_gained_since_last_coin_minting',
                               'supplies_purchase_threshold', 'supplies_purchase_price', 'building_description_id'],
     'player_username_state': ['entity_id', 'username'],
+    'player_housing_state':  ['entity_id', 'entrance_building_entity_id', 'network_entity_id', 'exit_portal_entity_id',
+                              'rank', 'locked_until', 'is_empty', 'region_index'],
+    'dimension_description_state': ['entity_id', 'dimension_network_entity_id', 'collapse_timestamp', 'interior_instance_id',
+                                    'dimension_position_large_x', 'dimension_position_large_z', 'dimension_size_large_x',
+                                    'dimension_size_large_z', 'dimension_id', 'dimension_type'],
+    'inventory_state':       ['entity_id', 'pockets', 'inventory_index', 'cargo_index', 'owner_entity_id',
+                              'player_owner_entity_id'],
+    'building_nickname_state': ['entity_id', 'nickname'],
 }
 
 

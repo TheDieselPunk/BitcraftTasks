@@ -297,11 +297,73 @@ def get_skill_levels(username, player_id):
 
 def get_player_housing_items(player_id):
     """
-    Fetch all housing storage for a player.
-    Calls /api/players/{id}/housing to list houses, then fetches each
-    /api/players/{id}/housing/{houseId} in parallel for inventory contents.
-    Returns list of {label, container, claim, items: {item_id_str: qty}}.
+    Fetch all housing storage for a player: from BitJita, else (it sometimes comes back empty or fails) off the
+    live relay. Returns list of {label, container, claim, items: {item_id_str: qty}}.
     """
+    try:
+        return bitjita_housing_items(player_id) or relay_housing_items(player_id)
+    except Exception:
+        return []
+
+
+def relay_housing_items(player_id):
+    """
+    get_player_housing_items read off the live relay: the player's house (player_housing_state, looked for in every
+    region), its rooms (dimension_description_state) and every container inside them. Chests are named by their
+    nickname; building names aren't on the relay.
+    """
+    pid = int(player_id)
+    found, _ = _relay_each(lambda r: _relay.snapshot(r, [
+        f'SELECT * FROM player_housing_state WHERE entity_id = {pid}',
+        'SELECT dimension_description_state.* FROM dimension_description_state JOIN player_housing_state '
+        'ON dimension_description_state.dimension_network_entity_id = player_housing_state.network_entity_id '
+        f'WHERE player_housing_state.entity_id = {pid}',
+    ]))
+    storages = []
+    for region, t in found.items():
+        houses = t.get('player_housing_state') or []
+        dims   = {d['dimension_id'] for d in t.get('dimension_description_state') or [] if d.get('dimension_id')}
+        if not houses or not dims:
+            continue
+        queries = [f'SELECT claim_state.* FROM claim_state JOIN building_state ON claim_state.entity_id = building_state.claim_entity_id '
+                   f'WHERE building_state.entity_id = {int(h["entrance_building_entity_id"])}' for h in houses]
+        for d in dims:
+            queries += [f'SELECT {tbl}.* FROM {tbl} JOIN location_state ON {tbl}.{col} = location_state.entity_id '
+                        f'WHERE location_state.dimension = {int(d)}'
+                        for tbl, col in (('inventory_state', 'owner_entity_id'), ('building_nickname_state', 'entity_id'))]
+        inside = _relay.snapshot(region, queries)
+        claim  = next((c.get('name') for c in inside.get('claim_state') or [] if c.get('name')), '')
+        nick   = {str(n['entity_id']): n.get('nickname') for n in inside.get('building_nickname_state') or []}
+        by_box = {}
+        for inv in inside.get('inventory_state') or []:
+            name  = nick.get(str(inv.get('owner_entity_id')))
+            items = by_box.setdefault(f'House storage ({name})' if name else 'House storage', {})
+            for pocket in inv.get('pockets') or []:
+                c = pocket[1] if isinstance(pocket, list) and len(pocket) > 1 else None
+                if isinstance(c, list) and c and c[0] == 0 and isinstance(c[1], list):   # [0, [item_id, qty, ...]] = some
+                    iid, qty = str(c[1][0]), c[1][1]
+                    if qty > 0:
+                        items[iid] = items.get(iid, 0) + qty
+        storages += [{'label': f'{box} @ {claim}' if claim else box, 'container': box, 'claim': claim, 'items': items}
+                     for box, items in by_box.items() if items]
+    return storages
+
+
+def _relay_each(fetch):
+    """fetch(region) for every region in parallel: ({region: result}, [regions that failed])."""
+    out, failed = {}, []
+    with ThreadPoolExecutor(max_workers=len(_relay.REGIONS)) as pool:
+        futures = {r: pool.submit(fetch, r) for r in _relay.REGIONS}
+        for r, f in futures.items():
+            try:
+                out[r] = f.result()
+            except Exception:
+                failed.append(r)
+    return out, failed
+
+
+def bitjita_housing_items(player_id):
+    """get_player_housing_items from BitJita's /housing endpoints; [] if they fail or list nothing."""
     try:
         houses = api_get(f'/api/players/{player_id}/housing')
     except Exception:

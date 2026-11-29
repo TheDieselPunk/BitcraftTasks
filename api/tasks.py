@@ -178,11 +178,18 @@ def name_index(items_map, cargo_map):
     return index
 
 
-def craft_stage_item(stage_name, index):
+HEART_TIERS = ('I', 'II', 'III', 'IV', 'V', 'VI')
+NOT_CRAFTED = (' recipe', ' knowledge', ' unlock', ' scroll', ' output')   # names of items that aren't the thing made
+
+
+def craft_stage_item(stage_name, index, reward_names=()):
     """
     The item a "Craft Reinforced Skiff Hull - First Skiff Upgrade" stage asks the player to make, as (id, type),
-    or None. Stages like this come with no conditions in the quest data (the game checks the craft itself), so
-    the item is read from the name, and only when the words after the verb are exactly an item's name.
+    or None. Stages like this list no items in the quest data (the game checks the craft itself), so the item is
+    read from the name: the words after the verb as an item's exact name, else the one item name that holds
+    them ("Craft Cart Wheels" makes an Advanced Cart Wheel Set).
+    Heart stages ("Expand Heart Quest", "Upgrade Heart Fourth Time Quest") name no item: they make the Expanded
+    Automata's Heart one tier below the Charged Heart the quest rewards (reward_names).
     """
     base  = stage_name.split(' - ')[0].strip()
     if base.lower().endswith(' dialogue'):
@@ -190,12 +197,26 @@ def craft_stage_item(stage_name, index):
     if base.lower().endswith(' quest'):
         base = base[:-len(' quest')]
     words = base.split()
-    if len(words) < 2 or words[0].lower() not in CRAFT_VERBS:
+    if len(words) < 2:
         return None
-    rest = ' '.join(w for w in words[1:] if w.lower() not in ('a', 'an', 'the')).lower()
-    for name in (rest, rest[:-1] if rest.endswith('s') else None, rest[:-2] if rest.endswith('es') else None):
-        if name and name in index:
+    verb = words[0].lower()
+    if 'heart' in base.lower() and verb in ('craft', 'expand', 'upgrade'):
+        for r in reward_names:
+            tier = r.rsplit(' ', 1)[-1]
+            if r.lower().startswith("charged automata's heart ") and tier in HEART_TIERS[1:]:
+                return index.get(f"expanded automata's heart {HEART_TIERS[HEART_TIERS.index(tier) - 1]}".lower())
+        return None
+    if verb not in CRAFT_VERBS:
+        return None
+    rest  = ' '.join(w for w in words[1:] if w.lower() not in ('a', 'an', 'the')).lower()
+    forms = [n for n in (rest, rest[:-1] if rest.endswith('s') else None, rest[:-2] if rest.endswith('es') else None) if n]
+    for name in forms:
+        if name in index:
             return index[name]
+    for form in forms:
+        hits = [n for n in index if f' {form} ' in f' {n} ' and not n.endswith(NOT_CRAFTED)]
+        if len(hits) == 1:   # several ("Craft Ink": every tier's ink) would be a guess
+            return index[hits[0]]
     return None
 
 
@@ -204,7 +225,7 @@ def build_active_quests(my_quests, inv_map, inv_detail, items_map, cargo_map):
     Every quest the player has started and not finished, with what its current stage asks for.
     Returns [{id, name, stage_id, stage, stage_index, total_stages, tracked, needs, other, rewards}].
     needs = [{id, type, name, qty, have, where, consumed, from_name}] for the stage's item conditions;
-            from_name = a stage with no conditions that names an item to craft ("Craft Reinforced Skiff Hull"):
+            from_name = a stage with no item conditions that names an item to craft ("Craft Reinforced Skiff Hull"):
             1 of that item, read from the stage name
     other = how many of the stage's conditions aren't items (go somewhere, learn something: done in game).
     """
@@ -229,8 +250,10 @@ def build_active_quests(my_quests, inv_map, inv_detail, items_map, cargo_map):
             needs.append({'id': iid, 'type': 'cargo' if cargo else 'item', 'name': name_of(iid, cargo),
                           'qty': c.get('quantity', 1), 'have': inv_map.get(iid, 0), 'where': inv_detail.get(iid, []),
                           'consumed': bool(c.get('is_consumed', True))})
-        if not conds:
-            made = craft_stage_item(q.get('currentStageName') or '', index)
+        if not needs:   # no items listed, maybe only a knowledge check ("Craft Cart Wheels - Cart III")
+            reward_names = [name_of(str(r.get('item_id')), str(r.get('item_type', '')).lower() == 'cargo')
+                            for r in (q.get('rewards') or []) + (q.get('implicitRewards') or []) if r.get('type') == 'ItemStack']
+            made = craft_stage_item(q.get('currentStageName') or '', index, reward_names)
             if made:
                 iid, typ = made
                 needs.append({'id': iid, 'type': typ, 'name': name_of(iid, typ == 'cargo'), 'qty': 1,

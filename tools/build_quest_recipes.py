@@ -42,10 +42,11 @@ SKILL_NAMES = {
 
 def quest_items():
     """(id, type) of every item any quest stage asks for, including the items stages like "Craft Reinforced
-    Skiff Hull" name (they have no conditions; /api/tasks reads the item from the name the same way)."""
+    Skiff Hull" name (they list no items; /api/tasks reads the item from the name the same way)."""
     items  = api_get('/api/items')
     cargo  = api_get('/api/cargo')
-    index  = name_index(*build_name_maps(items.get('items', items), cargo.get('cargos', cargo)))
+    names  = build_name_maps(items.get('items', items), cargo.get('cargos', cargo))
+    index  = name_index(*names)
     first  = api_get('/api/quests', {'limit': 100, 'page': 1})
     quests = list(first.get('quests', []))
     for page in range(2, (first.get('totalPages') or 1) + 1):
@@ -56,8 +57,10 @@ def quest_items():
             for c in stage.get('completionConditions') or []:
                 if c.get('type') == 'ItemStack' and str(c.get('item_id')) != '1':   # Hex Coin isn't crafted
                     keys.add((str(c.get('item_id')), 'cargo' if str(c.get('item_type', '')).lower() == 'cargo' else 'item'))
-            if not stage.get('completionConditions'):
-                made = craft_stage_item(stage.get('name') or '', index)
+            if not any(c.get('type') == 'ItemStack' for c in stage.get('completionConditions') or []):
+                rewards = [names[str(r.get('item_type', '')).lower() == 'cargo'].get(str(r.get('item_id')), '')
+                           for r in (q.get('rewards') or []) + (q.get('implicitRewards') or []) if r.get('type') == 'ItemStack']
+                made = craft_stage_item(stage.get('name') or '', index, rewards)
                 if made:
                     keys.add(made)
     return len(quests), keys

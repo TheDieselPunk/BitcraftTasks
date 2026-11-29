@@ -171,9 +171,9 @@ def cheapest(need, sources):
 
 def pick_recipe(detail):
     """The recipe to craft an item with, or None. "Unpack ... Package" recipes need a package made from the
-    item itself, so any other recipe comes first."""
+    item itself, and "Revert to Expanded Automata's Heart" needs the next heart up, so any other recipe comes first."""
     recipes = [r for r in (detail or {}).get('craftingRecipes') or [] if r.get('consumedItems')]
-    return next((r for r in recipes if not (r.get('name') or '').startswith('Unpack')), recipes[0]) if recipes else None
+    return next((r for r in recipes if not (r.get('name') or '').startswith(('Unpack', 'Revert'))), recipes[0]) if recipes else None
 
 
 def slim_recipe(r):
