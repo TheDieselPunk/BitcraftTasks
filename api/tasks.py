@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 sys.path.insert(0, os.path.dirname(__file__))
 from recommend import pages, read_tasks, task_pool, unlocked_tiers
 import _relay
+import _travelers
 CACHE_S = 60   # seconds Vercel's CDN may serve this response from cache
 
 from _lib import api_get, build_inv_map, build_inv_detail_map, build_name_maps, get_craft_info, get_player_housing_items, get_skill_levels, merge_housing, cors_headers, \
@@ -586,6 +587,8 @@ class handler(BaseHTTPRequestHandler):
                 'catalog': 'task catalog',
                 'crafts':  'crafts in progress',
                 'passive': 'passive crafts',
+                'knowledge': 'your traveler knowledge',
+                'trades':  'traveler trades',
             }
             with ThreadPoolExecutor(max_workers=10) as pool:
                 futures = {
@@ -603,6 +606,8 @@ class handler(BaseHTTPRequestHandler):
                 }
                 if username:
                     futures[pool.submit(get_skill_levels, username, player_id)] = 'levels'
+                    futures[pool.submit(_travelers.player_knowledge, player_id, region_id)] = 'knowledge'
+                    futures[pool.submit(_travelers.static_data, region_id)] = 'trades'
                 for f in as_completed(futures):
                     key = futures[f]
                     try:
@@ -658,6 +663,11 @@ class handler(BaseHTTPRequestHandler):
                                           inv_map, items_map, cargo_map),
                 'warnings':    warnings,
             }
+            # What leveling each traveler's skill still unlocks; left out when levels or trades are unknown
+            if results.get('levels') and results.get('trades'):
+                meta['level_unlocks'] = _travelers.level_unlocks(
+                    results['levels'], results.get('knowledge') or None,
+                    lambda i, ty: (cargo_map if ty == 'cargo' else items_map).get(i, f'item {i}'), region_id)
 
             if not tasks:
                 self._send(200, {'tasks': [], **meta})

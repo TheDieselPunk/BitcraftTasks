@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.32.0';
+const APP_VERSION = '1.33.0';
 const HEX = '⬡';
 // Trader Stands can be moved or packed away, and BitJita only gives the claim they're listed under
 const STAND_NOTE = 'may not be there';
@@ -51,7 +51,12 @@ const S = {
   allClaims:       [],
   marketRangeH:    parseInt(localStorage.getItem('bcTasks_marketRange') || '0', 10),
   housingSources:  [],
+  skipMaxed:       localStorage.getItem('bcTasks_skipMaxed') === '1',
+  levelUnlocks:    null,   // {traveler: [what a higher level in their skill still unlocks]} from /api/tasks
 };
+
+// With "Skip maxed travelers" on: a traveler whose skill has nothing left to unlock (unknown → keep)
+const isSkipped = trav => S.skipMaxed && S.levelUnlocks?.[trav]?.length === 0;
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const $            = id => document.getElementById(id);
@@ -83,6 +88,7 @@ const toolbar       = $('toolbar');
 const btnRefresh    = $('btn-refresh');
 const btnFilter     = $('btn-filter');
 const btnCsv        = $('btn-csv');
+const btnSkipMaxed  = $('btn-skip-maxed');
 const statusEl      = $('status');
 const tblHead       = $('tbl-head');
 const tblBody       = $('tbl-body');
@@ -118,6 +124,28 @@ btnFilter.addEventListener('click', () => {
 });
 btnCsv.addEventListener('click', downloadCsv);
 
+function renderSkipMaxed() {
+  btnSkipMaxed.classList.toggle('active', S.skipMaxed);
+  btnSkipMaxed.textContent = `${S.skipMaxed ? '☑' : '☐'} Skip maxed travelers`;
+  const u = S.levelUnlocks;
+  btnSkipMaxed.title = 'Ignore the tasks of travelers whose skill has no higher-level trades left to unlock\n\n' + (!u
+    ? 'Your skill levels aren\'t known yet, so no traveler is skipped.'
+    : Object.entries(u).sort(([a], [b]) => a.localeCompare(b)).map(([t, left]) => left.length
+      ? `${t}: still unlocks ${left.slice(0, 3).join('; ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}`
+      : `${t}: nothing left — skipped`).join('\n'));
+}
+renderSkipMaxed();
+btnSkipMaxed.addEventListener('click', () => {
+  S.skipMaxed = !S.skipMaxed;
+  localStorage.setItem('bcTasks_skipMaxed', S.skipMaxed ? '1' : '0');
+  renderSkipMaxed();
+  if (!S.player) return;
+  renderTabCounts();
+  renderStock();
+  render();
+  loadRecommend();
+});
+
 // ── Tabs ──────────────────────────────────────────────────────────────────────
 function showTab(tab) {
   S.tab = tab;
@@ -135,7 +163,7 @@ tabsBar.addEventListener('click', e => {
 showTab(S.tab);
 
 function renderTabCounts() {
-  $('tab-count-tasks').textContent = S.tasksLoaded ? S.tasks.length : '';
+  $('tab-count-tasks').textContent = S.tasksLoaded ? S.tasks.filter(t => !isSkipped(t.traveler)).length : '';
   const ready = S.activeQuests.filter(q => AQ_DONE.has(q._verdict)).length;
   $('tab-count-quests').textContent = S.tasksLoaded ? (ready ? `${S.activeQuests.length} · ${ready} ready` : S.activeQuests.length) : '';
 }
@@ -312,6 +340,8 @@ async function loadTasks(fresh = false) {
     S.craftRecipes  = data.craft_recipes || {};
     S.pool         = data.pool || {};
     S.invBags      = data.inv_bags || {};
+    S.levelUnlocks = data.level_unlocks || null;
+    renderSkipMaxed();
     S.tasksLoaded  = true;
     liveStart();          // keep tasks, credits and inventory in sync with the game from here on
     // BitJita can lag behind the game: drop tasks the relay says are done, use the relay's counts
@@ -654,7 +684,7 @@ function stockBar(it, e) {
 }
 
 function renderStock() {
-  const pools = Object.entries(S.pool || {});
+  const pools = Object.entries(S.pool || {}).filter(([trav]) => !isSkipped(trav));
   if (!pools.length) { stockSection.innerHTML = ''; return; }
   const help = 'Items the travelers can ask for: every task in the tiers you have unlocked.\n' +
                `Bars show what you have over what your task credits (${CREDITS_PER_TASK} per hand-in) are expected to ask for:\n` +
@@ -699,6 +729,7 @@ function renderStock() {
 async function loadRecommend(fresh = false) {
   const p = S.player;
   const params = [`player_id=${encodeURIComponent(p.id)}`, `username=${encodeURIComponent(p.username)}`, `range=${S.marketRangeH}`];
+  if (S.skipMaxed) params.push('skip_maxed=1');
   if (p.regionId)          params.push(`regionId=${p.regionId}`);
   if (p.locationX != null) params.push(`x=${p.locationX}`, `z=${p.locationZ}`);
   const mine = S.recommend = { loading: true };
@@ -1722,7 +1753,7 @@ function render() {
 
   const stallMap = buildStallMap();
   renderActiveQuests(stallMap);   // nearby stalls and player housing feed the Quests tab too
-  let tasks = [...S.tasks].filter(t => !S.travelerFilter || t.traveler === S.travelerFilter)
+  let tasks = [...S.tasks].filter(t => (!S.travelerFilter || t.traveler === S.travelerFilter) && !isSkipped(t.traveler))
                           .map(t => decorateTask(t, stallMap));
 
   tasks.sort((a, b) => {
@@ -2522,7 +2553,7 @@ function downloadCsv() {
   const q       = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const stallMap = buildStallMap();
   const rows    = [['Traveler','Min Level','Item','Qty','Type','Inv Have','Nearby Stall','Stall Price','Stall Dist','Market Price','Craftable','Reward','Cost','Profit'].join(',')];
-  for (const task of S.tasks) {
+  for (const task of S.tasks.filter(t => !isSkipped(t.traveler))) {
     const dt = decorateTask(task, stallMap);
     for (const item of dt.items) {
       const best = item.stall_matches?.[0];

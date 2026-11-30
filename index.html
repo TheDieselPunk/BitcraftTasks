@@ -132,7 +132,7 @@
       background: #0d0d1e; color: #666688;
     }
     #toolbar button:hover { border-color: #f0a500; color: #f0a500; }
-    #btn-filter.active { background: #0a1f0a; border-color: #52c46a; color: #52c46a; }
+    #btn-filter.active, #btn-skip-maxed.active {background: #0a1f0a; border-color: #52c46a; color: #52c46a; }
     #status     { font-size: .7rem; color: #444466; }
     #live-status {
       display: inline-flex; align-items: center; gap: 6px;
@@ -471,6 +471,7 @@
   <div id="toolbar">
     <button id="btn-refresh">↺ Refresh</button>
     <button id="btn-filter" class="tasks-only">☑ Completable only</button>
+    <button id="btn-skip-maxed" class="tasks-only">☐ Skip maxed travelers</button>
     <button id="btn-csv" class="tasks-only">↓ CSV</button>
     <span id="live-status"></span>
     <span id="status"></span>

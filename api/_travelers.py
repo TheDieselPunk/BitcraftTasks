@@ -157,6 +157,26 @@ def is_open(trade, knowledge, levels):
     return (not low), low
 
 
+SKILL_TRAVELER = {13: 'Heimlich', 15: 'Brico', 17: 'Alesi', 18: 'Ramparte', 19: 'Rumbagh', 21: 'Svim'}
+
+
+def level_unlocks(levels, knowledge, names, prefer_region=None):
+    """{task traveler: ['Pie Recipe (Heimlich, Cooking 40)', ...]}: the trades, from any traveler, that a level
+    in that traveler's task skill above the player's still opens. names(id, type) -> item name. A traveler with
+    an empty list has nothing left to unlock by leveling. Trades the player's knowledge marks done are left out."""
+    trades, _ = static_data(prefer_region)
+    out = {t: [] for t in SKILL_TRAVELER.values()}
+    for t in trades.values():
+        if knowledge is not None and any(k in knowledge for k in t['blocks']):
+            continue
+        for l in t['levels']:
+            trav = SKILL_TRAVELER.get(l['skill_id'])
+            if trav and int(levels.get(str(l['skill_id']), 0)) < l['level']:
+                offer = ', '.join(f"{q}× {names(i, ty)}" if q > 1 else names(i, ty) for i, ty, q in t['offers'])
+                out[trav].append((l['level'], f"{offer} ({t['traveler']}, {l['skill']} {l['level']})"))
+    return {k: [s for _, s in sorted(v)] for k, v in out.items()}
+
+
 def coin_trades(knowledge=None, levels=None, prefer_region=None):
     """{(item id, type): [{trade, traveler, bundle, price, units}]} for the trades that give one item
     for Hex Coin alone and that the player can take."""

@@ -47,6 +47,7 @@ CACHE_S = 300   # seconds Vercel's CDN may serve this response from cache
 from _lib import api_get, distance, cors_headers, build_inv_map, build_name_maps, get_claims, get_player_housing_items, \
     get_skill_levels, market_item
 from quest_prices import get_all_stalls, stall_offers, stall_label, stall_stock
+import _travelers
 
 TRAVELERS  = {1: 'Rumbagh', 2: 'Svim', 3: 'Heimlich', 5: 'Brico', 6: 'Alesi', 7: 'Ramparte'}
 # The task catalog has no traveler ids, but each traveler's tasks need their own skill
@@ -472,6 +473,7 @@ class handler(BaseHTTPRequestHandler):
         player_id = params.get('player_id', [''])[0].strip()
         username  = params.get('username', [''])[0].strip()
         region_id = params.get('regionId', [''])[0].strip()
+        skip_maxed = params.get('skip_maxed', [''])[0] == '1'   # ignore travelers whose skill has nothing left to unlock
         if not player_id:
             self._send(400, {'error': 'player_id parameter is required'})
             return
@@ -504,6 +506,7 @@ class handler(BaseHTTPRequestHandler):
                 mine_f    = pool.submit(get, f'/api/players/{player_id}/quests')
                 items_f   = pool.submit(get, '/api/items')
                 levels_f  = pool.submit(get_skill_levels, username, player_id) if username else None
+                know_f    = pool.submit(_travelers.player_knowledge, player_id, region_id or None) if skip_maxed and username else None
                 stalls_f  = pool.submit(get_all_stalls)
                 claims_f  = pool.submit(get_claims, px or 0, pz or 0, None)
 
@@ -522,6 +525,17 @@ class handler(BaseHTTPRequestHandler):
                     task_set    = task_pool(catalog, tasks, gated, unlocked, levels)
                 else:
                     task_set = tasks
+
+                if know_f:
+                    try:
+                        lv   = levels_f.result()
+                        skip = {t for t, left in _travelers.level_unlocks(lv, know_f.result() or None, lambda i, ty: '',
+                                                                          region_id or None).items() if not left} if lv else set()
+                    except Exception:
+                        skip = set()
+                        warnings.append('Could not tell which travelers have nothing left to unlock')
+                    tasks    = [t for t in tasks if t['traveler'] not in skip]
+                    task_set = [t for t in task_set if t['traveler'] not in skip]
 
                 keys    = {i['key'] for t in tasks + task_set for i in t['items']}
                 markets = {k: pool.submit(market_item, k[1], k[0]) for k in keys}
