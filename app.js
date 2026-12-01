@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.33.0';
+const APP_VERSION = '1.33.2';
 const HEX = '⬡';
 // Trader Stands can be moved or packed away, and BitJita only gives the claim they're listed under
 const STAND_NOTE = 'may not be there';
@@ -2085,6 +2085,7 @@ function liveStop() {
   clearInterval(L.probeTimer);
   const ws = L.ws;
   Object.assign(L, { ws: null, key: null, ready: false, fails: 0, reloadTries: 0, sentStands: [], liveStands: new Set(),
+                     reloadTimer: null, reloadAt: 0, renderTimer: null, craftSig: '',
                      tasks: new Map(), credits: new Map(), bags: new Map(), positions: new Map(), orders: new Map() });
   if (ws) { ws.onclose = null; ws.close(); }
   liveSetStatus('off');
@@ -2311,9 +2312,10 @@ function liveReconcile(changed) {
     liveSetStatus('off', 'No live task data for this player in their region');
     return;
   }
-  const open   = new Set([...L.tasks.values()].filter(r => !r.completed).map(r => r.key));
+  // the game hands the next task out in the same slot (entity_id), so a hand-in can show only as a new task_id there
+  const open   = new Map([...L.tasks.values()].filter(r => !r.completed).map(r => [r.key, r.task]));
   const before = S.tasks.length;
-  S.tasks = S.tasks.filter(t => !t.entity_id || open.has(t.entity_id));
+  S.tasks = S.tasks.filter(t => !t.entity_id || open.get(String(t.entity_id)) === String(t.id));
   const handedIn = before - S.tasks.length;
   if (handedIn) {
     if (!S.tasks.length) emptyMsg.textContent = 'No incomplete tasks found.';
@@ -2421,7 +2423,9 @@ function liveApplyInventory() {
 // /api/tasks for what it makes (BitJita can lag, so a few spaced-out retries)
 function liveApplyCrafts(changed) {
   if (!L.ready || !S.tasksLoaded) return;
-  L.dirty = true;
+  // a craft in progress ticks a couple of times a second; only what's crafting and how many shows on the page
+  const sig = [...L.crafts.values(), ...L.passive.values()].map(r => `${r.key}:${r.recipe_id}:${r.count}:${!!r.done}`).sort().join();
+  if (sig !== L.craftSig) { L.craftSig = sig; L.dirty = true; }
   const unknown = [...L.crafts.values(), ...L.passive.values()].some(r => !S.craftRecipes[r.recipe_id]);
   if (changed) L.craftReloadTries = 0;
   if (unknown) {
@@ -2494,9 +2498,9 @@ function liveScheduleStallsReload() {
 }
 
 function liveRenderSoon() {
-  if (!L.dirty) return;
-  clearTimeout(L.renderTimer);
+  if (!L.dirty || L.renderTimer) return;   // one already coming: a steady stream of changes mustn't keep pushing it back
   L.renderTimer = setTimeout(() => {
+    L.renderTimer = null;
     if (!L.dirty) return;
     L.dirty = false;
     if (L.creditsDirty) {
@@ -2512,9 +2516,14 @@ function liveRenderSoon() {
   }, LIVE_RENDER_MS);
 }
 
+// Keeps the earliest deadline: crafting ticks every half second, which would otherwise push a reload back forever
 function liveScheduleReload(ms) {
+  const at = Date.now() + ms;
+  if (L.reloadTimer && L.reloadAt <= at) return;
   clearTimeout(L.reloadTimer);
+  L.reloadAt = at;
   L.reloadTimer = setTimeout(async () => {
+    L.reloadTimer = null;
     if (!S.player || !L.key) return;
     if (L.reloading) { liveScheduleReload(ms); return; }
     L.reloading = true;
