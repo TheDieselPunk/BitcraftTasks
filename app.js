@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.33.2';
+const APP_VERSION = '1.34.0';
 const HEX = '⬡';
 // Trader Stands can be moved or packed away, and BitJita only gives the claim they're listed under
 const STAND_NOTE = 'may not be there';
@@ -52,6 +52,7 @@ const S = {
   marketRangeH:    parseInt(localStorage.getItem('bcTasks_marketRange') || '0', 10),
   housingSources:  [],
   skipMaxed:       localStorage.getItem('bcTasks_skipMaxed') === '1',
+  stockSafe:       [50, 70, 80, 90, 95].find(v => v === parseInt(localStorage.getItem('bcTasks_stockSafe'), 10)) ?? 80,
   levelUnlocks:    null,   // {traveler: [what a higher level in their skill still unlocks]} from /api/tasks
 };
 
@@ -558,6 +559,13 @@ creditsSection.addEventListener('click', e => {
   render();
 });
 
+stockSection.addEventListener('change', ev => {
+  if (ev.target.id !== 'stock-safe') return;
+  S.stockSafe = parseInt(ev.target.value, 10);
+  localStorage.setItem('bcTasks_stockSafe', S.stockSafe);
+  renderStock();
+});
+
 // ── Weekly task stock ─────────────────────────────────────────────────────────
 // How much of each pool item the rest of this week's task credits plus next week's full refill will ask
 // for, so stock is built up ahead of the reset rather than only for what's left. From the task rules:
@@ -567,6 +575,7 @@ creditsSection.addEventListener('click', e => {
 const TASK_SLOTS       = 4;
 const CREDITS_PER_TASK = 1;     // credits a hand-in uses
 const STOCK_RUNS       = 400;   // simulated weeks per traveler
+const STOCK_SAFE_OPTS  = [50, 70, 80, 90, 95];   // % of simulated runs the stock should be enough for
 
 // Small seeded RNG so the estimates don't jitter between renders
 function rng(seed) {
@@ -619,7 +628,7 @@ function stockEstimate(traveler, pool) {
   const total   = handins + next;
   const byId    = new Map(pool.map(t => [String(t.id), t]));
   const start   = S.tasks.filter(t => t.traveler === traveler && byId.has(String(t.id))).map(t => byId.get(String(t.id)));
-  const items   = new Map();   // item id → {name, have, need, perTask: [qty]}
+  const items   = new Map();   // item id → {name, have, need, needNow, tasks, runs: [{need, now}]}
   for (const t of pool) for (const i of t.items) {
     const it = items.get(i.id) || { id: i.id, name: i.name, have: i.have, need: 0, needNow: 0, tasks: 0 };
     it.tasks++;
@@ -628,21 +637,27 @@ function stockEstimate(traveler, pool) {
 
   const rand = rng(pool.length * 7919 + total);
   let choices = 0;
+  const ids  = [...items.keys()];
+  const runs = ids.map(() => []);
   for (let r = 0; r < STOCK_RUNS; r++) {
     const w = simulateWeek(pool, start, total, rand, board => Math.floor(rand() * board.length));
     choices = Math.max(choices, w.choices);
+    const need = new Map(ids.map(id => [id, 0])), now = new Map(ids.map(id => [id, 0]));
     w.done.forEach((t, n) => {
       for (const i of t.items) {
-        const it = items.get(i.id);
-        it.need += i.qty;
-        if (n < handins) it.needNow += i.qty;
+        need.set(i.id, need.get(i.id) + i.qty);
+        if (n < handins) now.set(i.id, now.get(i.id) + i.qty);
       }
     });
+    ids.forEach((id, k) => runs[k].push([need.get(id), now.get(id)]));
   }
-  for (const it of items.values()) {
-    it.need    = Math.ceil(it.need / STOCK_RUNS);
-    it.needNow = Math.min(it.need, Math.ceil(it.needNow / STOCK_RUNS));
-  }
+  // Enough for S.stockSafe % of the runs; each run's total is whole tasks, so this is too
+  const pct = xs => xs.sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil(xs.length * S.stockSafe / 100) - 1)];
+  ids.forEach((id, k) => {
+    const it = items.get(id);
+    it.need    = pct(runs[k].map(x => x[0]));
+    it.needNow = Math.min(it.need, pct(runs[k].map(x => x[1])));
+  });
 
   // Steering: hand in the held task the stock lasts longest for; stop when nothing held can be handed in
   let covered = 0;
@@ -668,7 +683,7 @@ function stockEstimate(traveler, pool) {
 function stockBar(it, e) {
   const pct  = it.need ? Math.min(100, it.have / it.need * 100) : 100;
   const cls  = it.have >= it.need ? 'ok' : it.have > 0 ? 'part' : 'none';
-  const tip  = `${it.name}\nYou have ${it.have.toLocaleString()}; expected to be asked for ${it.need.toLocaleString()} ` +
+  const tip  = `${it.name}\nYou have ${it.have.toLocaleString()}; ${it.need.toLocaleString()} is enough in ${S.stockSafe}% of simulated runs ` +
                `over your next ${e.total} hand-ins:\n` +
                (e.handins ? `  ${it.needNow.toLocaleString()} for the ${e.handins} left this week\n` : '') +
                (e.next ? `  ${(it.need - it.needNow).toLocaleString()} for next week's ${e.next}\n` : '') +
@@ -687,7 +702,7 @@ function renderStock() {
   const pools = Object.entries(S.pool || {}).filter(([trav]) => !isSkipped(trav));
   if (!pools.length) { stockSection.innerHTML = ''; return; }
   const help = 'Items the travelers can ask for: every task in the tiers you have unlocked.\n' +
-               `Bars show what you have over what your task credits (${CREDITS_PER_TASK} per hand-in) are expected to ask for:\n` +
+               `Bars show what you have over what your task credits (${CREDITS_PER_TASK} per hand-in) may ask for, enough for ${S.stockSafe}% of simulated runs:\n` +
                'what\'s left this week plus next week\'s full refill, so you can stock up ahead of the reset.\n' +
                'The tick on a bar marks this week\'s share. Tasks don\'t expire, so both weeks are simulated as one\n' +
                `run of hand-ins, ${STOCK_RUNS} times, starting with the tasks you hold now. A finished task is replaced by a\n` +
@@ -696,7 +711,11 @@ function renderStock() {
                'keep coming from what you can do. In a pool of 5, the task that comes back is always the one\n' +
                'not on the board, so you can alternate two tasks all week.';
   stockSection.innerHTML =
-    `<div class="exp-label"><span data-tip="${esc(help)}" style="cursor:default;border-bottom:1px dotted #444466">Stock for this week and next</span></div>` +
+    `<div class="exp-label"><span data-tip="${esc(help)}" style="cursor:default;border-bottom:1px dotted #444466">Stock for this week and next</span>` +
+    ` <select id="stock-safe" data-tip="How sure to be: stock enough for this share of simulated runs.
+Higher means more stock and running short less often.">` +
+    STOCK_SAFE_OPTS.map(v => `<option value="${v}"${v === S.stockSafe ? ' selected' : ''}>${v}% safe</option>`).join('') +
+    `</select></div>` +
     `<div class="stock-grid">` +
     pools.sort(([a], [b]) => a.localeCompare(b)).map(([trav, pool]) => {
       const e = stockEstimate(trav, pool);
