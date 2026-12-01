@@ -164,6 +164,9 @@
     }
     @keyframes live-pulse { 0%, 100% { box-shadow: 0 0 4px 0 #3ddc5f88; } 50% { box-shadow: 0 0 9px 3px #3ddc5fcc; } }
     @keyframes live-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+    .spin { display: inline-block; width: .8em; height: .8em; margin-right: .35em; vertical-align: -.1em;
+            border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
     #api-warnings { padding: 4px 20px; font-size: .75rem; color: #c8902a; display: none; }
     #api-warnings .warn-item::before { content: '⚠ '; }
 

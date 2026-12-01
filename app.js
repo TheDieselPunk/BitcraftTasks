@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.34.0';
+const APP_VERSION = '1.34.1';
 const HEX = '⬡';
 // Trader Stands can be moved or packed away, and BitJita only gives the claim they're listed under
 const STAND_NOTE = 'may not be there';
@@ -803,7 +803,7 @@ function renderRecommend() {
   const r = S.recommend;
   if (!r) { recSection.innerHTML = ''; return; }
   const head = `<div class="exp-label">Best claim to do your tasks at:</div>`;
-  if (r.loading) { recSection.innerHTML = head + `<span class="dim">checking markets in every region…</span>`; return; }
+  if (r.loading) { recSection.innerHTML = head + `<span class="dim"><span class="spin"></span>checking markets in every region…</span>`; return; }
   const where = r.range ? `markets and stalls within ${r.range}h of it` : 'its market and stalls';
   const pool  = r.pool?.total ?? 0;
   const help  = `Claims in any region, ranked by how many of the tasks you can be given are covered by ${where}.\n` +
@@ -1335,7 +1335,7 @@ function aqNeedHtml(n, p, sharedBy) {
     tags.push(`<span class="aq-tag aq-tag-trade" data-tip="${esc(`${t.seller} — ${t.label}${t.dist != null ? ` (${t.dist}h)` : ''}${price ? `\n${price} each` : ''}`)}">` +
       `trade for ${t.units.toLocaleString()} <span class="sub">${esc(t.label)}</span></span>`);
   }
-  if (p.pricing) tags.push(`<span class="dim">checking markets…</span>`);
+  if (p.pricing) tags.push(`<span class="dim"><span class="spin"></span>checking markets…</span>`);
   else if (p.short) {
     const why = n.id === HEX_COIN_ID ? 'Hex Coin has to be earned'
       : "Not enough for sale on your region's market, at the stalls in market range, or on any one other region's market";
@@ -1530,7 +1530,7 @@ function renderActiveQuests(stallMap = buildStallMap()) {
     AQ_FILTERS.map(([k, label]) => counts[k] || k === 'all'
       ? `<button type="button" class="aq-filter${S.aqFilter === k ? ' active' : ''}" data-aqf="${k}">${label} <b>${counts[k]}</b></button>` : '').join('') +
     `<span class="sub">Sources: your storage${houses}, ${esc(S.questRegion || 'region')} market, stalls within ${range}h, one trip to another region` +
-    `${S.questPrices === 'loading' ? ' · checking markets…' : ''}</span></div>` +
+    `${S.questPrices === 'loading' ? ' · <span class="spin"></span>checking markets…' : ''}</span></div>` +
     `<div class="aq-list">` + show.map(q => {
       const total = q._plans.reduce((s, p) => s + p.cost, 0);
       const cost  = !total ? '' : q._verdict === 'short'
