@@ -550,7 +550,7 @@ def get_craft_info(item_id, item_type, needed_qty, inv_map, items_map, cargo_map
             any_ok = True
         else:
             all_ok = False
-        details.append({'id': ing_id, 'name': name, 'need': ing_qty, 'have': have})
+        details.append({'id': ing_id, 'type': inp.get('item_type') or 'item', 'name': name, 'need': ing_qty, 'have': have})
 
     status = 'yes' if all_ok else ('partial' if any_ok else 'no')
     return {'status': status, 'details': details, 'building': recipe.get('buildingName', '')}

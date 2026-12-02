@@ -1818,6 +1818,23 @@ function render() {
   bindTips();
 }
 
+// Hex Coin cost of buying the ingredients you're missing to craft an item (0 when you have them all),
+// or null when some ingredient has no full coin source: market, or a coin stall with enough stock
+function craftBuyCost(ci, stallMap) {
+  if (!ci?.details?.length || ci.status === 'none') return null;
+  let cost = 0;
+  for (const d of ci.details) {
+    const short = d.need - d.have;
+    if (short <= 0) continue;
+    const prices = (stallMap[d.id] || []).filter(e => !e.isBarter && !e.isHousing && (e.stock == null || e.stock >= short))
+      .map(e => hexPrice(e.price_parts)).filter(p => p != null);
+    if (d.market_price != null) prices.push(d.market_price);
+    if (!prices.length) return null;
+    cost += Math.min(...prices) * short;
+  }
+  return cost;
+}
+
 function decorateTask(task, stallMap) {
   const items = task.items.map(item => {
     // A stall with some stock but not enough for what's left to buy is still listed, marked partial;
@@ -1826,7 +1843,7 @@ function decorateTask(task, stallMap) {
     const nearby = (stallMap[item.id] || [])
       .filter(e => e.stock == null || e.stock > 0)
       .map(e => ({ ...e, partial: e.stock != null && e.stock < toBuy }));
-    return { ...item, stall_matches: nearby };
+    return { ...item, stall_matches: nearby, craft_buy: craftBuyCost(item.craft_info, stallMap) };
   });
 
   // Cost: every item at its cheapest coin price (barter sources have no coin cost — excluded).
@@ -1847,10 +1864,11 @@ function decorateTask(task, stallMap) {
     if (item.unit_price != null) {
       buyCost    += item.unit_price * buyQty;
       ownedValue += item.unit_price * ownQty;
-    } else if (buyQty > 0) costKnown = false;
+    } else if (buyQty > 0 && item.craft_buy != null) buyCost += item.craft_buy;
+    else if (buyQty > 0) costKnown = false;
     else unpriced.push(item.name);
   }
-  const hasSource = items.some(i => i.stall_matches.some(m => !m.partial) || i.market_price != null);
+  const hasSource = items.some(i => i.stall_matches.some(m => !m.partial) || i.market_price != null || i.craft_buy != null);
   const known  = costKnown && hasSource;
   const cost   = known ? buyCost + ownedValue : null;
   const profit = cost != null ? task.reward - cost : null;
@@ -1887,7 +1905,7 @@ function isCompletable(task) {
     item.inv_have >= item.qty ||
     (item.stall_matches || []).some(m => !m.partial) ||
     item.market_price != null ||
-    item.craft_info?.status === 'yes'
+    item.craft_buy != null
   );
 }
 
@@ -1962,11 +1980,14 @@ function itemSources(task, item) {
   }
 
   const ci = item.craft_info;
-  if (ci && ci.status && ci.status !== 'none' && ci.status !== 'no') {
+  if (ci && ci.status && ci.status !== 'none' && (ci.status !== 'no' || item.craft_buy != null)) {
     const tip = (ci.details || []).map(d => `${d.name}: ${d.have.toLocaleString()} / ${d.need.toLocaleString()}`).join('\n');
     const bld = ci.building ? ` <span class="sub">(${esc(ci.building)})</span>` : '';
-    const how = ci.status === 'yes' ? '<span class="craft-ok">you have the materials</span>' : '<span class="inv-part">some materials</span>';
-    out.push({ order: 4e9, html: `<span data-tip="${esc(tip)}">${tag('craft', 'Craft')} ${how}${bld}</span>` });
+    const how = ci.status === 'yes' ? '<span class="craft-ok">you have the materials</span>'
+      : item.craft_buy != null ? `<span class="craft-ok">buy ingredients ${HEX}${item.craft_buy.toLocaleString()}</span>`
+      : '<span class="inv-part">some materials</span>';
+    // a buyable craft is a full source, so it sorts before partial stock (1e9) and doesn't count as missing
+    out.push({ order: item.craft_buy != null ? 9e8 : 4e9, html: `<span data-tip="${esc(tip)}">${tag('craft', 'Craft')} ${how}${bld}</span>` });
   }
   return out.sort((a, b) => a.order - b.order);
 }

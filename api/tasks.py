@@ -705,6 +705,8 @@ class handler(BaseHTTPRequestHandler):
             # cheapest order and point at the market nearest the player
             if region_id:
                 unique_items = {(item['id'], item['type']) for t in tasks for item in t['items']}
+                # plus the ingredients still missing, so crafting from bought ingredients can be priced
+                unique_items |= {(d['id'], d['type']) for ci in seen.values() if ci for d in ci['details'] if d['have'] < d['need']}
                 with ThreadPoolExecutor(max_workers=10) as pool:
                     hub_f   = pool.submit(nearest_markets, px, pz, [region_id])
                     futures = {pool.submit(market_item, itype, iid): iid for iid, itype in unique_items}
@@ -722,6 +724,11 @@ class handler(BaseHTTPRequestHandler):
                         item['market_prices'] = region_price(orders.get(item['id'], []), item['qty'], hub)
                         # market_price = lowest for backward-compat cost calculation
                         item['market_price'] = item['market_prices'][0]['price'] if item['market_prices'] else None
+                for ci in seen.values():
+                    for d in (ci or {}).get('details', []):
+                        if d['have'] < d['need']:
+                            mp = region_price(orders.get(d['id'], []), d['need'] - d['have'], hub)
+                            d['market_price'] = mp[0]['price'] if mp else None
 
             self._send(200, {'tasks': tasks, **meta})
 
