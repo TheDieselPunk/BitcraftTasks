@@ -163,6 +163,16 @@ tabsBar.addEventListener('click', e => {
 });
 showTab(S.tab);
 
+// Clicking a Trader Stand's name copies its coordinates ("coord=N,E") to the clipboard
+document.addEventListener('click', e => {
+  const el = e.target.closest('.copy-coord');
+  if (!el) return;
+  const base = el.dataset.tipBase ??= el.dataset.tip || '';   // keep the stop's buy list in the tooltip
+  navigator.clipboard.writeText(el.dataset.coord)
+    .then(() => { el.dataset.tip = `${base}\nCopied ${el.dataset.coord}`; },
+          () => { el.dataset.tip = `${base}\nCouldn't copy: ${el.dataset.coord}`; });
+});
+
 function renderTabCounts() {
   $('tab-count-tasks').textContent = S.tasksLoaded ? S.tasks.filter(t => !isSkipped(t.traveler)).length : '';
   const ready = S.activeQuests.filter(q => AQ_DONE.has(q._verdict)).length;
@@ -462,6 +472,8 @@ function buildStallMap() {
         name:        stall.name,
         stand:       stall.stand || false,
         liveSpot:    stall.live ? { x: stall.live_x, z: stall.live_z, stock } : null,
+        x:           stall.live ? stall.live_x : stall.x,
+        z:           stall.live ? stall.live_z : stall.z,
         owner:       stall.owner,
         claimName:   stall.claimName,
         distance:    stall.distance,
@@ -1699,7 +1711,7 @@ function planQuestRoute() {
       const leg = Math.round(dist(pos, c));
       pos = c;
       const buys = wants.map((w, wi) => ({ ...w, cost: c.cost[wi], from: c.from[wi] })).filter((w, wi) => r.done[w.qi] && r.at[wi] === c);
-      return { claim: c.claim, region: c.region, regionId: c.regionId, leg, buys };
+      return { claim: c.claim, region: c.region, regionId: c.regionId, x: c.x, z: c.z, leg, buys };
     }) };
   };
   // Best balance: the smallest sum of trip and cost, each relative to the best possible
@@ -1739,7 +1751,9 @@ function routeHtml() {
                                     `    ${[...new Set(b.from.map(sellerLine))].join(', ')}`)
           .concat(`Spend here: ${HEX}${subtotal.toLocaleString()}`).join('\n');
         const unsure = s.buys.some(b => b.from.some(o => o.stand)) ? STAND_MARK : '';
-        return `${i ? '<span class="sub">→</span>' : ''}<span class="route-stop" data-tip="${esc(tip)}">${i + 1}. ${esc(s.claim)}${unsure}` +
+        const coord  = s.x != null && s.z != null ? `coord=${Math.round(s.z / 3)},${Math.round(s.x / 3)}` : '';
+        return `${i ? '<span class="sub">→</span>' : ''}<span class="route-stop${coord ? ' copy-coord' : ''}"` +
+          `${coord ? ` data-coord="${coord}"` : ''} data-tip="${esc(coord ? `${tip}\nClick to copy its coordinates` : tip)}">${i + 1}. ${esc(s.claim)}${unsure}` +
           `<span class="sub"> ${i ? '+' : ''}${s.leg.toLocaleString()}h</span>${regionTag(s.region, s.regionId)}</span>`;
       }).join('') +
       `</div>`
@@ -1933,7 +1947,9 @@ function itemSources(task, item) {
     const ph    = priceHtml(m.price_parts);
     out.push({
       order: m.partial ? 1e9 + (coin ?? 0) : (coin ?? 5e8),
-      html:  `${tag('stall', m.stand ? 'Stand' : 'Stall')} <span class="stall-name">${esc(name)}</span>${mark}${ph ? ' · ' + ph : ''}${note} ${distHtml(m.distance)}`,
+      html:  `${tag('stall', m.stand ? 'Stand' : 'Stall')} ${m.stand && m.x != null && m.z != null
+        ? `<span class="stall-name copy-coord" data-coord="coord=${Math.round(m.z / 3)},${Math.round(m.x / 3)}" data-tip="Click to copy its coordinates">${esc(name)}</span>`
+        : `<span class="stall-name">${esc(name)}</span>`}${mark}${ph ? ' · ' + ph : ''}${note} ${distHtml(m.distance)}`,
     });
   }
 
