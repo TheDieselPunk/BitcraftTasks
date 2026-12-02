@@ -45,6 +45,10 @@ COLUMNS = {
     'inventory_state':       ['entity_id', 'pockets', 'inventory_index', 'cargo_index', 'owner_entity_id',
                               'player_owner_entity_id'],
     'building_nickname_state': ['entity_id', 'nickname'],
+    'traveler_task_state':     ['entity_id', 'player_entity_id', 'traveler_id', 'task_id', 'completed'],
+    'traveler_task_credit_state': ['entity_id', 'player_entity_id', 'traveler_id', 'credits', 'last_reset'],
+    'quest_chain_state':       ['entity_id', 'player_entity_id', 'quest_chain_desc_id', 'stage_id', 'completed',
+                                'stage_rewards_awarded', 'tracked'],
 }
 
 
