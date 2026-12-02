@@ -2058,7 +2058,7 @@ function startResetCountdown() {
         S.notifyArmed = false;   // fire once, then wait for next user refresh
         new Notification('BitCraft Task Credits Reset', {
           body: `${S.player?.username ?? 'Your'} traveler task credits have reset — check back in!`,
-          icon: '/favicon.ico',
+          icon: '/logo-192.png',
         });
       }
       clearInterval(S.resetTimer);
