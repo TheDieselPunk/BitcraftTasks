@@ -629,6 +629,11 @@ class handler(BaseHTTPRequestHandler):
                 if live_quests and not (results.get('my_quests') or {}).get('quests'):
                     results['my_quests'] = live_quests
 
+            # The list includes finished tasks too, so an empty one is a gap in the data, not "all done":
+            # say so (which also keeps the CDN from caching it)
+            if not (results.get('tasks') or {}).get('tasks') and not any('traveler tasks' in w for w in warnings):
+                warnings.append('BitJita returned no traveler tasks for you right now; try Refresh in a minute')
+
             tasks_data   = results.get('tasks', {})
             inv_data     = results.get('inv', {})
             items_raw    = results.get('items', {})
