@@ -729,6 +729,7 @@ class handler(BaseHTTPRequestHandler):
                         if d['have'] < d['need']:
                             mp = region_price(orders.get(d['id'], []), d['need'] - d['have'], hub)
                             d['market_price'] = mp[0]['price'] if mp else None
+                            d['market_claim'] = mp[0]['claimName'] if mp else ''
 
             self._send(200, {'tasks': tasks, **meta})
 
