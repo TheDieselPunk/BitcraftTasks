@@ -690,7 +690,7 @@ class handler(BaseHTTPRequestHandler):
 
             with ThreadPoolExecutor(max_workers=10) as pool:
                 futures = {
-                    pool.submit(get_craft_info, it['id'], it['type'], it['qty'], inv_map, items_map, cargo_map): f"{it['id']}|{it['type']}"
+                    pool.submit(get_craft_info, it['id'], it['type'], it['qty'], inv_map, items_map, cargo_map, results.get('levels')): f"{it['id']}|{it['type']}"
                     for it in unique
                 }
                 for f in as_completed(futures):

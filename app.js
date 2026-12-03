@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.35.1';
+const APP_VERSION = '1.35.2';
 const HEX = '⬡';
 // Trader Stands can be moved or packed away, and BitJita only gives the claim they're listed under
 const STAND_NOTE = 'may not be there';
@@ -1849,8 +1849,11 @@ function decorateTask(task, stallMap) {
     const nearby = (stallMap[item.id] || [])
       .filter(e => e.stock == null || e.stock > 0)
       .map(e => ({ ...e, partial: e.stock != null && e.stock < toBuy }));
-    const cb = craftBuy(item.craft_info, stallMap);
-    return { ...item, stall_matches: nearby, craft_buy: cb?.cost ?? null, craft_picks: cb?.picks || [] };
+    const cb    = craftBuy(item.craft_info, stallMap);
+    // skills below what the recipe needs (unknown levels don't block)
+    const lacks = (item.craft_info?.levels || []).filter(l => l.have != null && l.have < l.level);
+    return { ...item, stall_matches: nearby, craft_buy: lacks.length ? null : cb?.cost ?? null,
+             craft_buyable: cb != null, craft_lacks: lacks, craft_picks: cb?.picks || [] };
   });
 
   // Cost: every item at its cheapest coin price (barter sources have no coin cost — excluded).
@@ -1987,14 +1990,16 @@ function itemSources(task, item) {
   }
 
   const ci = item.craft_info;
-  if (ci && ci.status && ci.status !== 'none' && (ci.status !== 'no' || item.craft_buy != null)) {
+  if (ci && ci.status && ci.status !== 'none' && (ci.status !== 'no' || item.craft_buyable)) {
     const tip = (ci.details || []).map(d => `${d.name}: ${d.have.toLocaleString()} / ${d.need.toLocaleString()}`).join('\n');
     const bld = ci.building ? ` <span class="sub">(${esc(ci.building)})</span>` : '';
-    const how = ci.status === 'yes' ? '<span class="craft-ok">you have the materials</span>'
+    const how = item.craft_lacks?.length
+        ? `<span class="quest-req">needs ${item.craft_lacks.map(l => `${esc(l.skill)} ${l.level} (you have ${l.have})`).join(', ')}</span>`
+      : ci.status === 'yes' ? '<span class="craft-ok">you have the materials</span>'
       : item.craft_buy != null ? `<span class="craft-ok">buy ingredients ${HEX}${item.craft_buy.toLocaleString()}</span>`
       : '<span class="inv-part">some materials</span>';
     // a buyable craft is a full source, so it sorts before partial stock (1e9) and doesn't count as missing
-    const buys = ci.status === 'yes' ? '' : (item.craft_picks || []).map(p =>
+    const buys = ci.status === 'yes' || item.craft_lacks?.length ? '' : (item.craft_picks || []).map(p =>
       `<div class="sub">↳ ${p.qty.toLocaleString()}× ${esc(p.name)} · ${tag(p.tag === 'Market' ? 'market' : 'stall', p.tag)} ` +
       `<span class="stall-name">${esc(p.where)}</span> ${HEX}${p.unit.toLocaleString()}/u${p.distance != null ? ' ' + distHtml(p.distance) : ''}</div>`).join('');
     out.push({ order: item.craft_buy != null ? 9e8 : 4e9, html: `<span data-tip="${esc(tip)}">${tag('craft', 'Craft')} ${how}${bld}</span>${buys}` });

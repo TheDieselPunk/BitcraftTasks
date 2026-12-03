@@ -509,10 +509,11 @@ def build_name_maps(items_data, cargo_data):
     return _parse(items_data), _parse(cargo_data)
 
 
-def get_craft_info(item_id, item_type, needed_qty, inv_map, items_map, cargo_map):
+def get_craft_info(item_id, item_type, needed_qty, inv_map, items_map, cargo_map, levels=None):
     """
     Fetch crafting recipe and check inventory against ingredients.
-    Returns {status: 'yes'|'partial'|'no'|'none', details: [...], building: str}.
+    Returns {status: 'yes'|'partial'|'no'|'none', details: [...], building: str,
+             levels: [{skill, level, have}]}: have is None when the player's levels are unknown.
     """
     endpoint = f'/api/cargo/{item_id}' if item_type == 'cargo' else f'/api/items/{item_id}'
     try:
@@ -553,7 +554,10 @@ def get_craft_info(item_id, item_type, needed_qty, inv_map, items_map, cargo_map
         details.append({'id': ing_id, 'type': inp.get('item_type') or 'item', 'name': name, 'need': ing_qty, 'have': have})
 
     status = 'yes' if all_ok else ('partial' if any_ok else 'no')
-    return {'status': status, 'details': details, 'building': recipe.get('buildingName', '')}
+    reqs = [{'skill': (r.get('skill') or {}).get('name') or f"Skill {r.get('skill_id')}", 'level': r.get('level') or 0,
+             'have': int(levels.get(str(r.get('skill_id')), 0)) if levels else None}
+            for r in recipe.get('levelRequirements') or []]
+    return {'status': status, 'details': details, 'building': recipe.get('buildingName', ''), 'levels': reqs}
 
 
 def distance(x1, z1, x2, z2):
