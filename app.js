@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.35.2';
+const APP_VERSION = '1.35.3';
 const HEX = '⬡';
 // Trader Stands can be moved or packed away, and BitJita only gives the claim they're listed under
 const STAND_NOTE = 'may not be there';
@@ -21,8 +21,6 @@ const S = {
   tasks:         [],
   stalls:        [],
   barterSources: [],
-  marketMap:     {},
-  marketClaim:   null,
   sortCol:       'profit',
   sortAsc:       false,
   filterOn:      false,
@@ -46,10 +44,10 @@ const S = {
   stallsLoaded:  false,
   resetTimer:    null,
   notifyArmed:   false,
-  housedPlayers:   JSON.parse(localStorage.getItem('bcTasks_housing') || '[]'),
+  housedPlayers:   (() => { try { const v = JSON.parse(localStorage.getItem('bcTasks_housing') || '[]'); return Array.isArray(v) ? v.filter(n => typeof n === 'string') : []; } catch { return []; } })(),
   selectedClaimId: localStorage.getItem('bcTasks_selectedClaim') || null,
   allClaims:       [],
-  marketRangeH:    parseInt(localStorage.getItem('bcTasks_marketRange') || '0', 10),
+  marketRangeH:    parseInt(localStorage.getItem('bcTasks_marketRange') || '0', 10) || 0,
   housingSources:  [],
   skipMaxed:       localStorage.getItem('bcTasks_skipMaxed') === '1',
   stockSafe:       [50, 70, 80, 90, 95].find(v => v === parseInt(localStorage.getItem('bcTasks_stockSafe'), 10)) ?? 80,
@@ -66,7 +64,6 @@ const btnSearch     = $('btn-search');
 const playerStrip   = $('player-strip');
 const psName        = $('ps-name');
 const psDetail      = $('ps-detail');
-const psMarket      = $('ps-market');
 const claimInput    = $('claim-input');
 const claimList     = $('claim-list');
 let   claimNameMap  = {};   // name → id
@@ -202,7 +199,7 @@ function removeHousing(name) {
 
 function renderHousingChips() {
   housingChips.innerHTML = S.housedPlayers.map(n =>
-    `<span class="housing-chip">${esc(n)}<button onclick='removeHousing(${JSON.stringify(n)})' title="Remove">×</button></span>`
+    `<span class="housing-chip">${esc(n)}<button onclick="removeHousing(${esc(JSON.stringify(n))})" title="Remove">×</button></span>`
   ).join('');
 }
 
@@ -302,8 +299,6 @@ async function load(fresh = false) {   // fresh: skip the CDN cache (Refresh but
   S.stalls         = [];
   S.barterSources  = [];
   S.housingSources = [];
-  S.marketMap      = {};
-  S.marketClaim    = null;
   S.questPrices    = null;
   S.questOffers    = null;
   clearTimers();
@@ -334,12 +329,14 @@ function standInRange(stall) {
 }
 
 async function loadTasks(fresh = false) {
+  const player = S.player;
   try {
     let url = `/api/tasks?player_id=${encodeURIComponent(S.player.id)}&username=${encodeURIComponent(S.player.username)}`;
     // Every market in a region shares its listings, so prices come from the region's market nearest the player
     if (S.player.regionId)          url += `&region_id=${S.player.regionId}`;
     if (S.player.locationX != null) url += `&x=${S.player.locationX}&z=${S.player.locationZ}`;
     const data = await apiFetch(url, fresh);
+    if (S.player !== player) return;   // a newer search replaced the player
     S.tasks        = data.tasks || [];
     S.credits      = data.credits || [];
     S.rerollCost   = data.reroll_cost ?? null;
@@ -371,6 +368,7 @@ async function loadTasks(fresh = false) {
     if (!S.tasks.length) emptyMsg.textContent = 'No incomplete tasks found.';
     render();
   } catch (err) {
+    if (S.player !== player) return;   // a newer search replaced the player
     setStatus(`⚠ Tasks: ${err.message}`);
     S.tasksLoaded = true;
     render();
@@ -397,7 +395,7 @@ async function loadQuestPrices(fresh = false) {
   for (const [key, qty] of Object.entries(demand)) {
     if (!key.startsWith(`${HEX_COIN_ID}:`)) need[key] = Math.max(1, qty - (have[key] || 0));
   }
-  if (!Object.keys(need).length) return;
+  if (!Object.keys(need).length) { if (S.questPrices === 'loading') { S.questPrices = null; renderQuests(); } return; }
   S.questPrices = 'loading';
   renderQuests();
   const p      = S.player;
@@ -422,6 +420,7 @@ async function loadQuestPrices(fresh = false) {
 }
 
 async function loadStalls(fresh = false) {
+  const player = S.player;
   const { locationX: x, locationZ: z, regionId } = S.player;
   try {
     const params = [`x=${x}`, `z=${z}`];
@@ -432,12 +431,12 @@ async function loadStalls(fresh = false) {
       if (selClaim) params.push(`claimName=${encodeURIComponent(selClaim.name)}`);
     }
     if (S.housedPlayers.length)  params.push(`housing=${encodeURIComponent(S.housedPlayers.join(','))}`);
+    const claim = S.selectedClaimId;
     const data = await apiFetch(`/api/stalls?${params.join('&')}`, fresh);
+    if (S.player !== player || S.selectedClaimId !== claim) return;   // a newer search or claim replaced these stalls
     S.stalls         = data.stalls || [];
     S.barterSources  = data.barterSources || [];
     S.housingSources = data.housingSources || [];
-    S.marketMap     = data.nearestMarket?.items  || {};
-    S.marketClaim   = data.nearestMarket || null;
     S.stallsLoaded  = true;
     liveWatchStands();      // follow the region's Trader Stands live
     L.dirty = false;        // render() below covers it
@@ -451,6 +450,7 @@ async function loadStalls(fresh = false) {
 
     render();
   } catch (err) {
+    if (S.player !== player) return;   // a newer search replaced the player
     S.stallsLoaded = true;
     showWarnings([`Stalls: ${err.message}`]);
     render();
@@ -845,7 +845,7 @@ function renderRecommend() {
       const others = c.markets.filter(m => m !== c.name);
       const near   = others.length ? `<span class="sub">+ ${esc(others.join(', '))}</span>` : '';
       const use    = S.allClaims.some(a => a.id === c.claimId) && c.claimId !== S.selectedClaimId
-        ? `<button class="rec-use" onclick='useClaim(${JSON.stringify(c.claimId)})' title="Show this claim's prices in the table">Use as market</button>` : '';
+        ? `<button class="rec-use" onclick="useClaim(${esc(JSON.stringify(c.claimId))})" title="Show this claim's prices in the table">Use as market</button>` : '';
       return `<div class="rec-row${i === 0 ? ' rec-best' : ''}">` +
         `<span class="rec-label">${label}</span>` +
         `<span class="rec-claim">${esc(c.name)}</span>${near}` +
@@ -976,7 +976,7 @@ function renderQuests() {
       const req = q.requires.length ? `<span class="quest-req">needs ${esc(q.requires.join(', '))}</span>` :
                   q.after?.length  ? `<span class="quest-after">after ${esc(q.after.join(', '))}</span>` : '';
       return `<div class="quest-row quest-${q.status}">` +
-        `<span class="quest-status">${QUEST_STATUS[q.status] || q.status}</span>` +
+        `<span class="quest-status">${esc(QUEST_STATUS[q.status] || q.status)}</span>` +
         `<span class="quest-trav">${esc(q.traveler)}</span>` +
         `<span class="quest-unlock">${esc(q.unlocks)}</span>` +
         `<span class="sub">${esc(q.name)}</span>` +
@@ -2655,8 +2655,10 @@ function downloadCsv() {
 // ── Utilities ─────────────────────────────────────────────────────────────────
 function setStatus(msg) { statusEl.textContent = msg; }
 function showWarnings(list) {
-  if (!list?.length) return;
-  apiWarnings.innerHTML += list.map(w => `<div class="warn-item">${esc(w)}</div>`).join('');
+  const shown = new Set([...apiWarnings.children].map(d => d.textContent));
+  const fresh = [...new Set(list || [])].filter(w => !shown.has(w));
+  if (!fresh.length) return;
+  apiWarnings.innerHTML += fresh.map(w => `<div class="warn-item">${esc(w)}</div>`).join('');
   apiWarnings.style.display = '';
 }
 function clearWarnings() {
@@ -2664,7 +2666,7 @@ function clearWarnings() {
   apiWarnings.style.display = 'none';
 }
 function esc(s) {
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
 // The API is cached on Vercel's CDN for a minute or few; fresh adds a unique param so the request runs the function

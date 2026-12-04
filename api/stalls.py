@@ -8,18 +8,19 @@ Returns:
     {item_id: {name, minPrice, totalQty}} for all items sold there
 """
 
-import json
 import sys
 import os
-import math
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(__file__))
 CACHE_S = 120   # seconds Vercel's CDN may serve this response from cache
 
-from _lib import api_get, distance, cors_headers, get_player_housing_items
+from _lib import api_get, distance, send_json, get_player_housing_items
+from quest_prices import get_all_stalls
+
+MAX_HOUSING = 10   # player houses one request may look up: each costs several BitJita calls
 
 INFINITE_STOCK = 2_000_000_000
 
@@ -108,30 +109,13 @@ class handler(BaseHTTPRequestHandler):
 
         # Housing player names — inventories to include as item sources
         housing_raw   = params.get('housing', [''])[0]
-        housing_names = [n.strip() for n in housing_raw.split(',') if n.strip()]
+        housing_names = [n.strip() for n in housing_raw.split(',') if n.strip()][:MAX_HOUSING]
 
         try:
             warnings = []
-            PAGE_SIZE = 100
-            first     = api_get('/api/stalls', {'limit': PAGE_SIZE, 'page': 1})
-            stalls_raw = list(first.get('stalls', []))
-            total_pages = first.get('totalPages', 1)
-
-            # Fetch remaining pages in parallel
-            if total_pages > 1:
-                failed_pages = 0
-                with ThreadPoolExecutor(max_workers=8) as pool:
-                    futures = {
-                        pool.submit(api_get, '/api/stalls', {'limit': PAGE_SIZE, 'page': p}): p
-                        for p in range(2, total_pages + 1)
-                    }
-                    for f in as_completed(futures):
-                        try:
-                            stalls_raw.extend(f.result().get('stalls', []))
-                        except Exception:
-                            failed_pages += 1
-                if failed_pages:
-                    warnings.append(f'Stall data may be incomplete — {failed_pages} page(s) failed to load')
+            stalls_raw, failed_pages = get_all_stalls()
+            if failed_pages:
+                warnings.append(f'Stall data may be incomplete — {failed_pages} page(s) failed to load')
 
             # Barter buildings are stalls too: their offers are the orders of the stall with the same entity id
             offers_by_entity = {str(s.get('entityId')): {it['id']: it for it in parse_sell_items(s, 0)}
@@ -218,6 +202,8 @@ class handler(BaseHTTPRequestHandler):
 
             # Fetch barter stall inventory from the specified claim
             claim_id         = params.get('claimId',    [None])[0]
+            if claim_id and not claim_id.isdigit():
+                claim_id = None
             claim_name_param = params.get('claimName',  [''])[0]
             barter_sources   = []
             if claim_id:
@@ -291,7 +277,6 @@ class handler(BaseHTTPRequestHandler):
             # Fetch housing player inventories
             housing_sources = []
             if housing_names:
-                _housing_errors = {}
 
                 def _fetch_housing_inv(player_name):
                     try:
@@ -336,13 +321,7 @@ class handler(BaseHTTPRequestHandler):
             self._send(500, {'error': str(e)})
 
     def _send(self, status, body):
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        for k, v in cors_headers(status, body, CACHE_S).items():
-            self.send_header(k, v)
-        self.send_header('Content-Length', str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        send_json(self, status, body, CACHE_S)
 
     def log_message(self, format, *args):
         pass

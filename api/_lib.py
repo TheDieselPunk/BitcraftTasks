@@ -91,6 +91,29 @@ def api_get(path, params=None):
         return json.loads(r.read())
 
 
+# How long each warm function instance keeps BitJita lists that rarely change, so a page load doesn't
+# spend the shared rate limit fetching them again
+CATALOG_TTL = 6 * 3600   # items, cargo, quests, the task catalog, regions, recipes: change with game patches
+CLAIMS_TTL  = 3600       # every claim's name and position
+STALLS_TTL  = 120        # stall listings (the stock actually held is checked separately)
+
+
+def cached_get(path, params=None, ttl=CATALOG_TTL):
+    """api_get, kept for ttl seconds per warm instance."""
+    return _relay._cached(('get', path, json.dumps(params, sort_keys=True)), lambda: api_get(path, params), ttl)
+
+
+def send_json(handler, status, body, cache_s=0):
+    """Write a JSON response from a BaseHTTPRequestHandler, with cors_headers."""
+    payload = json.dumps(body).encode()
+    handler.send_response(status)
+    for k, v in cors_headers(status, body, cache_s).items():
+        handler.send_header(k, v)
+    handler.send_header('Content-Length', str(len(payload)))
+    handler.end_headers()
+    handler.wfile.write(payload)
+
+
 def cors_headers(status=200, body=None, cache_s=0):
     """
     cache_s > 0 lets Vercel's CDN keep a successful response that long (s-maxage), so repeat requests for
@@ -133,7 +156,7 @@ def get_player(username):
     with ThreadPoolExecutor(max_workers=3) as pool:
         claims_f  = pool.submit(get_claims, x, z, region_id) if x is not None else None
         towns_f   = pool.submit(get_market_towns, x, z, region_id) if x is not None else None
-        regions_f = pool.submit(api_get, '/api/regions') if region_id else None
+        regions_f = pool.submit(cached_get, '/api/regions') if region_id else None
         nearest, all_claims = claims_f.result() if claims_f else (None, [])
         # The ruined cities aren't in the claims list, so add them and re-pick the nearest
         listed = {c['id'] for c in all_claims}
@@ -172,7 +195,7 @@ def get_claims(x, z, region_id):
     try:
         PAGE_SIZE  = 100
         api_params = {'regionId': region_id, 'limit': PAGE_SIZE, 'page': 1} if region_id else {'limit': PAGE_SIZE, 'page': 1}
-        first      = api_get('/api/claims', api_params)
+        first      = cached_get('/api/claims', api_params, CLAIMS_TTL)
         if isinstance(first, list):
             claims = list(first)
         else:
@@ -182,7 +205,7 @@ def get_claims(x, z, region_id):
             if total_pages > 1:
                 with ThreadPoolExecutor(max_workers=8) as pool:
                     futs = {
-                        pool.submit(api_get, '/api/claims', {**api_params, 'page': p}): p
+                        pool.submit(cached_get, '/api/claims', {**api_params, 'page': p}, CLAIMS_TTL): p
                         for p in range(2, total_pages + 1)
                     }
                     for f in as_completed(futs):
@@ -280,12 +303,6 @@ def nearest_markets(x, z, regions=None):
             out[str(region)] = {'id': c['id'], 'name': c['name'], 'x': c['x'], 'z': c['z'],
                                 'dist': d if x is not None and z is not None else None}
     return out
-
-
-def get_nearest_claim(x, z, region_id):
-    """Convenience wrapper — returns just the nearest claim dict."""
-    nearest, _ = get_claims(x, z, region_id)
-    return nearest
 
 
 def get_skill_levels(username, player_id):
@@ -517,18 +534,15 @@ def get_craft_info(item_id, item_type, needed_qty, inv_map, items_map, cargo_map
     """
     endpoint = f'/api/cargo/{item_id}' if item_type == 'cargo' else f'/api/items/{item_id}'
     try:
-        d = api_get(endpoint)
+        d = cached_get(endpoint)
     except Exception:
         return {'status': 'none', 'details': [], 'building': ''}
 
     recipes = d.get('craftingRecipes', [])
-    if not recipes:
+    makes   = [r for r in recipes if any(str(o.get('item_id')) == item_id for o in r.get('craftedItemStacks', []))]
+    recipe  = pick_recipe({'craftingRecipes': makes or recipes})
+    if not recipe:
         return {'status': 'none', 'details': [], 'building': ''}
-
-    recipe = next(
-        (r for r in recipes if any(str(o.get('item_id')) == item_id for o in r.get('craftedItemStacks', []))),
-        recipes[0]
-    )
     inputs = recipe.get('consumedItemStacks', [])
     if not inputs:
         return {'status': 'none', 'details': [], 'building': ''}
@@ -558,6 +572,13 @@ def get_craft_info(item_id, item_type, needed_qty, inv_map, items_map, cargo_map
              'have': int(levels.get(str(r.get('skill_id')), 0)) if levels else None}
             for r in recipe.get('levelRequirements') or []]
     return {'status': status, 'details': details, 'building': recipe.get('buildingName', ''), 'levels': reqs}
+
+
+def pick_recipe(detail):
+    """The recipe to craft an item with, or None. "Unpack ... Package" recipes need a package made from the
+    item itself, and "Revert to Expanded Automata's Heart" needs the next heart up, so any other recipe comes first."""
+    recipes = [r for r in (detail or {}).get('craftingRecipes') or [] if r.get('consumedItems')]
+    return next((r for r in recipes if not (r.get('name') or '').startswith(('Unpack', 'Revert'))), recipes[0]) if recipes else None
 
 
 def distance(x1, z1, x2, z2):

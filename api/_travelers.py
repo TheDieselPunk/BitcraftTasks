@@ -6,8 +6,6 @@ A trade is open to a player when they have every required knowledge, none of the
 skill levels. Travelers are everywhere, and every copy of a traveler sells the same trades.
 """
 
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 import _relay
@@ -17,7 +15,9 @@ UNLIMITED  = 2147483647
 HEX_COIN   = 1
 
 TRAVELER_NAMES = ['', 'Rumbagh', 'Svim', 'Heimlich', 'The Twins', 'Brico', 'Alesi', 'Ramparte']
+TRAVELERS      = {1: 'Rumbagh', 2: 'Svim', 3: 'Heimlich', 5: 'Brico', 6: 'Alesi', 7: 'Ramparte'}   # the ones that give tasks
 SKILL_NAMES    = {13: 'Cooking', 15: 'Construction', 17: 'Taming', 18: 'Slayer', 19: 'Merchanting', 21: 'Sailing'}
+SKILL_TRAVELER = {13: 'Heimlich', 15: 'Brico', 17: 'Alesi', 18: 'Ramparte', 19: 'Rumbagh', 21: 'Svim'}   # each skill's task traveler
 
 _relay.COLUMNS.update({
     'traveler_trade_order_desc': ['id', 'starting_stock', 'always_offered', 'traveler', 'offer_items', 'offer_cargo_id',
@@ -27,22 +27,6 @@ _relay.COLUMNS.update({
     'secondary_knowledge_desc':  ['id', 'name'],
     'knowledge_secondary_state': ['entity_id', 'entries'],
 })
-
-_lock  = threading.Lock()
-_cache = {}
-
-
-def _cached(key, ttl, fetch):
-    now = time.time()
-    with _lock:
-        hit = _cache.get(key)
-        if hit and now - hit[0] < ttl:
-            return hit[1]
-    value = fetch()
-    with _lock:
-        _cache[key] = (now, value)
-    return value
-
 
 def _tag(v):
     """A SpacetimeDB enum value, [tag, payload], as its tag."""
@@ -101,7 +85,7 @@ def static_data(prefer_region=None):
             }
         names = {k['id']: k['name'] for k in t.get('secondary_knowledge_desc', [])}
         return trades, names
-    return _cached(('static',), TRADES_TTL, fetch)
+    return _relay._cached(('static',), fetch, TRADES_TTL)
 
 
 def player_knowledge(player_id, region=None):
@@ -137,7 +121,7 @@ def player_knowledge(player_id, region=None):
                 if got is not None:
                     return got
         return None
-    return _cached(('knowledge', pid), 60, fetch)
+    return _relay._cached(('knowledge', pid), fetch)
 
 
 def is_open(trade, knowledge, levels):
@@ -156,8 +140,6 @@ def is_open(trade, knowledge, levels):
            if levels and int(levels.get(str(l['skill_id']), 0)) < l['level']]
     return (not low), low
 
-
-SKILL_TRAVELER = {13: 'Heimlich', 15: 'Brico', 17: 'Alesi', 18: 'Ramparte', 19: 'Rumbagh', 21: 'Svim'}
 
 
 def level_unlocks(levels, knowledge, names, prefer_region=None):

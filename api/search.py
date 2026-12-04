@@ -5,7 +5,6 @@ Returns player ID, username, position (locationX/locationZ), regionId,
 current claimName and claimId via two-step BitJita lookup.
 """
 
-import json
 import sys
 import os
 from http.server import BaseHTTPRequestHandler
@@ -14,7 +13,7 @@ from urllib.parse import urlparse, parse_qs
 sys.path.insert(0, os.path.dirname(__file__))
 CACHE_S = 30   # seconds Vercel's CDN may serve this response from cache
 
-from _lib import get_player, cors_headers
+from _lib import get_player, send_json
 
 
 class handler(BaseHTTPRequestHandler):
@@ -39,13 +38,7 @@ class handler(BaseHTTPRequestHandler):
             self._send(500, {'error': str(e)})
 
     def _send(self, status, body):
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        for k, v in cors_headers(status, body, CACHE_S).items():
-            self.send_header(k, v)
-        self.send_header('Content-Length', str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        send_json(self, status, body, CACHE_S)
 
     def log_message(self, format, *args):
         pass

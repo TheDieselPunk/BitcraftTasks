@@ -33,7 +33,6 @@ Returns:
   - range: the radius used
 """
 
-import json
 import sys
 import os
 import time
@@ -44,34 +43,36 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(__file__))
 CACHE_S = 300   # seconds Vercel's CDN may serve this response from cache
 
-from _lib import api_get, distance, cors_headers, build_inv_map, build_name_maps, get_claims, get_player_housing_items, \
-    get_skill_levels, market_item
+from _lib import CATALOG_TTL, RateLimited, api_get, cached_get, distance, send_json, build_inv_map, build_name_maps, \
+    get_claims, get_player_housing_items, get_skill_levels, market_item
 from quest_prices import get_all_stalls, stall_offers, stall_label, stall_stock
 import _travelers
+from _travelers import TRAVELERS, SKILL_TRAVELER   # the task catalog has no traveler ids: SKILL_TRAVELER stands in
 
-TRAVELERS  = {1: 'Rumbagh', 2: 'Svim', 3: 'Heimlich', 5: 'Brico', 6: 'Alesi', 7: 'Ramparte'}
-# The task catalog has no traveler ids, but each traveler's tasks need their own skill
-SKILL_TRAVELER = {13: 'Heimlich', 15: 'Brico', 17: 'Alesi', 18: 'Ramparte', 19: 'Rumbagh', 21: 'Svim'}
 MAX_CLAIMS = 5
 SHORTLIST  = 12   # claims whose stalls get their real stock checked before the final ranking
 MAX_RANGE  = 1000
 
 
-def get(path, params=None):
-    """api_get with one retry: this endpoint makes well over a hundred calls, and the odd one fails."""
+def get(path, params=None, ttl=0):
+    """api_get (cached_get for ttl seconds when ttl is given) with one retry: this endpoint makes many calls,
+    and the odd one fails. Not when the rate limit is reached: a second wait for a slot outlasts the function."""
+    fetch = (lambda: cached_get(path, params, ttl)) if ttl else (lambda: api_get(path, params))
     try:
-        return api_get(path, params)
+        return fetch()
+    except RateLimited:
+        raise
     except Exception:
         time.sleep(0.5)
-        return api_get(path, params)
+        return fetch()
 
 
 def pages(path, field):
-    """Every page of a paged BitJita list."""
-    first = get(path, {'limit': 100, 'page': 1})
+    """Every page of a paged BitJita catalog (kept CATALOG_TTL per warm instance)."""
+    first = get(path, {'limit': 100, 'page': 1}, CATALOG_TTL)
     rows  = list(first.get(field, []))
     for page in range(2, (first.get('totalPages') or 1) + 1):
-        rows += get(path, {'limit': 100, 'page': page}).get(field, [])
+        rows += get(path, {'limit': 100, 'page': page}, CATALOG_TTL).get(field, [])
     return rows, first
 
 
@@ -474,8 +475,8 @@ class handler(BaseHTTPRequestHandler):
         username  = params.get('username', [''])[0].strip()
         region_id = params.get('regionId', [''])[0].strip()
         skip_maxed = params.get('skip_maxed', [''])[0] == '1'   # ignore travelers whose skill has nothing left to unlock
-        if not player_id:
-            self._send(400, {'error': 'player_id parameter is required'})
+        if not player_id.isdigit():
+            self._send(400, {'error': 'player_id must be a number'})
             return
         try:
             px = float(params.get('x', [''])[0])
@@ -504,7 +505,7 @@ class handler(BaseHTTPRequestHandler):
                 catalog_f = pool.submit(pages, '/api/traveler-tasks', 'tasks')
                 quests_f  = pool.submit(pages, '/api/quests', 'quests')
                 mine_f    = pool.submit(get, f'/api/players/{player_id}/quests')
-                items_f   = pool.submit(get, '/api/items')
+                items_f   = pool.submit(get, '/api/items', None, CATALOG_TTL)
                 levels_f  = pool.submit(get_skill_levels, username, player_id) if username else None
                 know_f    = pool.submit(_travelers.player_knowledge, player_id, region_id or None) if skip_maxed and username else None
                 stalls_f  = pool.submit(get_all_stalls)
@@ -569,13 +570,7 @@ class handler(BaseHTTPRequestHandler):
             self._send(500, {'error': str(e)})
 
     def _send(self, status, body):
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        for k, v in cors_headers(status, body, CACHE_S).items():
-            self.send_header(k, v)
-        self.send_header('Content-Length', str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        send_json(self, status, body, CACHE_S)
 
     def log_message(self, format, *args):
         pass

@@ -191,11 +191,12 @@ def snapshot(region, queries):
 _cache, _cache_lock = {}, threading.Lock()
 
 
-def _cached(key, fetch):
+def _cached(key, fetch, ttl=SNAPSHOT_TTL):
+    """fetch(), kept for ttl seconds per warm function instance. A failed fetch isn't kept."""
     now = time.time()
     with _cache_lock:
         hit = _cache.get(key)
-        if hit and now - hit[0] < SNAPSHOT_TTL:
+        if hit and now - hit[0] < ttl:
             return hit[1]
     value = fetch()
     with _cache_lock:

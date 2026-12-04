@@ -16,7 +16,6 @@ Optional: username=Name (needed to check quest level requirements), region_id=R 
 for market prices; storage elsewhere is labelled with its region).
 """
 
-import json
 import math
 import sys
 import os
@@ -31,30 +30,12 @@ import _relay
 import _travelers
 CACHE_S = 60   # seconds Vercel's CDN may serve this response from cache
 
-from _lib import api_get, build_inv_map, build_inv_detail_map, build_name_maps, get_craft_info, get_player_housing_items, get_skill_levels, merge_housing, cors_headers, \
-    distance, market_item, nearest_markets
-
-
-TRAVELERS = {
-    1: 'Rumbagh',
-    2: 'Svim',
-    3: 'Heimlich',
-    5: 'Brico',
-    6: 'Alesi',
-    7: 'Ramparte',
-}
+from _lib import api_get, cached_get, build_inv_map, build_inv_detail_map, build_name_maps, get_craft_info, \
+    get_player_housing_items, get_skill_levels, merge_housing, send_json, distance, market_item, nearest_markets
+from _travelers import TRAVELERS, SKILL_NAMES
 
 # weeklyCredits names some travelers by role instead of by name
 TRAVELER_TYPE = {'Alesi': 'Tamer', 'Ramparte': 'Slayer'}
-
-SKILL_NAMES = {
-    13: 'Cooking',
-    15: 'Construction',
-    17: 'Taming',
-    18: 'Slayer',
-    19: 'Merchanting',
-    21: 'Sailing',
-}
 
 CREDIT_PERIOD = 7 * 24 * 3600   # task credits refill weekly (Thursdays ~14:46 UTC)
 
@@ -69,14 +50,6 @@ UNLOCK_TRAVELER = {
     'Slayer':       'Ramparte',
 }
 QUEST_STATUS_ORDER = {'in_progress': 0, 'ready': 1, 'next': 2, 'locked': 3}
-
-
-def get_quest_catalog():
-    first  = api_get('/api/quests', {'limit': 100, 'page': 1})
-    quests = list(first.get('quests', []))
-    for page in range(2, (first.get('totalPages') or 1) + 1):
-        quests += api_get('/api/quests', {'limit': 100, 'page': page}).get('quests', [])
-    return quests
 
 
 def build_quests(catalog, player_quests, levels, inv_map, inv_detail, items_map, cargo_map):
@@ -295,7 +268,7 @@ def collected_as(iid, name):
         return None
     if iid not in _output_of:
         try:
-            rolls = api_get(f'/api/items/{iid}').get('itemListPossibilities') or []
+            rolls = cached_get(f'/api/items/{iid}').get('itemListPossibilities') or []
         except Exception:
             return None
         odds = {}
@@ -566,8 +539,8 @@ class handler(BaseHTTPRequestHandler):
         except ValueError:
             px = pz = None
 
-        if not player_id:
-            self._send(400, {'error': 'player_id parameter is required'})
+        if not player_id.isdigit():
+            self._send(400, {'error': 'player_id must be a number'})
             return
 
         try:
@@ -594,12 +567,12 @@ class handler(BaseHTTPRequestHandler):
                 futures = {
                     pool.submit(api_get, f'/api/players/{player_id}/traveler-tasks'): 'tasks',
                     pool.submit(api_get, f'/api/players/{player_id}/inventories'):    'inv',
-                    pool.submit(api_get, '/api/items'):                               'items',
-                    pool.submit(api_get, '/api/cargo'):                               'cargo',
+                    pool.submit(cached_get, '/api/items'):                            'items',
+                    pool.submit(cached_get, '/api/cargo'):                            'cargo',
                     pool.submit(get_player_housing_items, player_id):                 'housing',
-                    pool.submit(get_quest_catalog):                                   'quests',
+                    pool.submit(lambda: pages('/api/quests', 'quests')[0]):           'quests',
                     pool.submit(api_get, f'/api/players/{player_id}/quests'):         'my_quests',
-                    pool.submit(api_get, '/api/regions'):                             'regions',
+                    pool.submit(cached_get, '/api/regions'):                          'regions',
                     pool.submit(pages, '/api/traveler-tasks', 'tasks'):               'catalog',
                     pool.submit(api_get, f'/api/players/{player_id}/crafts'):         'crafts',
                     pool.submit(api_get, f'/api/players/{player_id}/passive-crafts'): 'passive',
@@ -742,13 +715,7 @@ class handler(BaseHTTPRequestHandler):
             self._send(500, {'error': str(e)})
 
     def _send(self, status, body):
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        for k, v in cors_headers(status, body, CACHE_S).items():
-            self.send_header(k, v)
-        self.send_header('Content-Length', str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        send_json(self, status, body, CACHE_S)
 
     def log_message(self, format, *args):
         pass

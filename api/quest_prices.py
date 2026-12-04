@@ -39,8 +39,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _travelers
 CACHE_S = 120   # seconds Vercel's CDN may serve this response from cache
 
-from _lib import api_get, distance, cors_headers, get_claims, build_inv_map, build_inv_detail_map, get_player_housing_items, \
-    get_skill_levels, market_item, merge_housing, nearest_markets
+from _lib import STALLS_TTL, api_get, cached_get, distance, send_json, get_claims, build_inv_map, build_inv_detail_map, \
+    get_player_housing_items, get_skill_levels, market_item, merge_housing, nearest_markets, pick_recipe
 
 INFINITE_STOCK = 2_000_000_000
 HEX_COIN_ID    = '1'
@@ -72,11 +72,11 @@ def fetch(path):
 
 def get_all_stalls():
     """All stalls (every page). Returns (stalls, failed_page_count)."""
-    first  = api_get('/api/stalls', {'limit': 100, 'page': 1})
+    first  = cached_get('/api/stalls', {'limit': 100, 'page': 1}, STALLS_TTL)
     stalls = list(first.get('stalls', []))
     failed = 0
     with ThreadPoolExecutor(max_workers=8) as pool:
-        pages = [pool.submit(api_get, '/api/stalls', {'limit': 100, 'page': p})
+        pages = [pool.submit(cached_get, '/api/stalls', {'limit': 100, 'page': p}, STALLS_TTL)
                  for p in range(2, (first.get('totalPages') or 1) + 1)]
         for f in pages:
             try:
@@ -92,8 +92,12 @@ def player_items(player_id, home_region):
     with ThreadPoolExecutor(max_workers=3) as pool:
         inv_f     = pool.submit(api_get, f'/api/players/{player_id}/inventories')
         houses_f  = pool.submit(get_player_housing_items, player_id)
-        regions_f = pool.submit(fetch, '/api/regions')
-        inv_data, houses, regions = inv_f.result(), houses_f.result(), regions_f.result() or []
+        regions_f = pool.submit(cached_get, '/api/regions')
+        inv_data, houses = inv_f.result(), houses_f.result()
+        try:
+            regions = regions_f.result()
+        except Exception:
+            regions = []
     names = {str(r.get('regionId')): r.get('regionName') for r in regions}
     have, where = build_inv_map(inv_data), build_inv_detail_map(inv_data, names, home_region)
     merge_housing(have, where, houses)
@@ -167,13 +171,6 @@ def cheapest(need, sources):
         picks.append({'units': units, 'cost': trades * s['price'], 'unit': round(s['price'] / s['bundle']),
                       'claim': s['claim'], 'source': s['source'], 'seller': s['seller'], 'stand': s['stand'], 'dist': s['dist']})
     return {'buy': need, 'cost': cost, 'short': max(0, left), 'picks': picks}
-
-
-def pick_recipe(detail):
-    """The recipe to craft an item with, or None. "Unpack ... Package" recipes need a package made from the
-    item itself, and "Revert to Expanded Automata's Heart" needs the next heart up, so any other recipe comes first."""
-    recipes = [r for r in (detail or {}).get('craftingRecipes') or [] if r.get('consumedItems')]
-    return next((r for r in recipes if not (r.get('name') or '').startswith(('Unpack', 'Revert'))), recipes[0]) if recipes else None
 
 
 def slim_recipe(r):
@@ -355,6 +352,9 @@ class handler(BaseHTTPRequestHandler):
         if not need:
             self._send(400, {'error': 'items parameter is required'})
             return
+        if player_id and not player_id.isdigit():
+            self._send(400, {'error': 'player_id must be a number'})
+            return
 
         try:
             warnings = []
@@ -458,13 +458,7 @@ class handler(BaseHTTPRequestHandler):
             self._send(500, {'error': str(e)})
 
     def _send(self, status, body):
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        for k, v in cors_headers(status, body, CACHE_S).items():
-            self.send_header(k, v)
-        self.send_header('Content-Length', str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        send_json(self, status, body, CACHE_S)
 
     def log_message(self, format, *args):
         pass
